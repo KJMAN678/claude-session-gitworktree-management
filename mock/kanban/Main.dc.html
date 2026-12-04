@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Worktree と Session のカンバン</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+JP:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F6F4}
+a{color:#1D4ED8}a:hover{color:#1E3A8A}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 880px; box-sizing: border-box; padding: 24px 28px 32px; font-family: Inter, 'Noto Sans JP', sans-serif; color: #1A1A19; background: #F6F6F4; display: flex; flex-direction: column; gap: 20px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; justify-content: space-between">
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #5C5C58">claude_session_gitworktree_management · main</div>
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em">Worktree と Session</h1>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <div style="display: flex; gap: 14px; font-size: 13px; color: #45453F; padding-right: 6px">
+        <span>worktree <b style="color: #1A1A19">{{stats.total}}</b></span>
+        <span>実行中 <b style="color: #1D4ED8">{{stats.running}}</b></span>
+        <span>要対応 <b style="color: #C2410C">{{stats.attn}}</b></span>
+      </div>
+      <button style="height: 44px; padding: 0 14px; border: 1px solid #D6D6D1; background: #FFFFFF; border-radius: 8px; color: #1A1A19; font-size: 13px">掃除: 完了済みを削除</button>
+      <button style="height: 44px; padding: 0 16px; border: 0; background: {{accent}}; border-radius: 8px; color: #FFFFFF; font-size: 13px; font-weight: 600">＋ 新しい worktree</button>
+    </div>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+    <div style="flex: 999 1 720px; min-width: 0; overflow-x: auto">
+      <div style="display: flex; flex-direction: column; gap: 12px; min-width: 940px">
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 12px; padding: 0 12px">
+          <sc-for list="{{columns}}" as="col" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span style="width: 8px; height: 8px; border-radius: 50%; background: {{col.dot}}"></span>
+                <h2 style="margin: 0; font-size: 13px; font-weight: 600">{{col.name}}</h2>
+                <span style="font-size: 12px; color: #5C5C58">{{col.count}}</span>
+              </div>
+              <span style="font-size: 11px; color: #5C5C58; padding-left: 16px">{{col.hint}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <sc-for list="{{lanes}}" as="lane" hint-placeholder-count="3">
+          <section style="background: #ECECE8; border-radius: 12px; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 8px">
+            <button onClick="{{lane.toggle}}" aria-expanded="{{lane.open}}" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; background: transparent; border: 0; padding: 4px; min-height: 44px; text-align: left; color: #1A1A19; width: 100%">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#45453F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; transform: {{lane.chev}}"><path d="M9 6l6 6-6 6"></path></svg>
+              <span style="flex: none; width: 10px; height: 10px; border-radius: 3px; background: {{lane.color}}"></span>
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 15px; font-weight: 700">{{lane.name}}</span>
+                <span style="font-size: 12px; color: #5C5C58">{{lane.desc}}</span>
+              </span>
+              <span style="margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 12px; color: #45453F">
+                <sc-if value="{{lane.hasAttn}}" hint-placeholder-val="{{ false }}">
+                  <span style="padding: 2px 8px; border-radius: 999px; background: #C2410C; color: #FFFFFF; font-size: 11px; font-weight: 600">要対応 {{lane.attn}}</span>
+                </sc-if>
+                <span>worktree {{lane.count}} · 完了 {{lane.doneLabel}}</span>
+                <span style="display: block; width: 120px; height: 6px; border-radius: 999px; background: #D9D9D3; overflow: hidden"><span style="display: block; height: 100%; width: {{lane.pct}}; background: #16A34A"></span></span>
+              </span>
+            </button>
+            <sc-if value="{{lane.open}}" hint-placeholder-val="{{ true }}">
+              <div style="display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 12px">
+                <sc-for list="{{lane.cells}}" as="cell" hint-placeholder-count="4">
+                  <div style="display: flex; flex-direction: column; gap: 10px; min-height: 56px; border-radius: 10px; border: 1px dashed {{cell.dash}}">
+            <sc-for list="{{cell.cards}}" as="card" hint-placeholder-count="1">
+              <button onClick="{{card.pick}}" style="text-align: left; background: #FFFFFF; border: 1px solid {{card.border}}; box-shadow: {{card.ring}}; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; color: #1A1A19; width: 100%">
+                <span style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
+                  <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 500; word-break: break-all">{{card.branch}}</span>
+                  <sc-if value="{{card.attn}}" hint-placeholder-val="{{ false }}">
+                    <span style="flex: none; padding: 2px 8px; border-radius: 999px; background: #C2410C; color: #FFFFFF; font-size: 11px; font-weight: 600">要対応</span>
+                  </sc-if>
+                </span>
+                <span style="font-size: 13px; line-height: 1.5; font-weight: 500">{{card.task}}</span>
+                <sc-if value="{{card.hasProg}}" hint-placeholder-val="{{ true }}">
+                  <span style="display: flex; flex-direction: column; gap: 4px">
+                    <span style="display: flex; justify-content: space-between; font-size: 11px; color: #45453F"><span>{{card.curStep}}</span><span style="font-family: 'JetBrains Mono', monospace; flex: none; padding-left: 8px">{{card.progLabel}}</span></span>
+                    <span style="display: block; height: 6px; border-radius: 999px; background: #E4E4DF; overflow: hidden"><span style="display: block; height: 100%; width: {{card.pct}}; background: {{card.barColor}}; border-radius: 999px"></span></span>
+                  </span>
+                </sc-if>
+                <sc-if value="{{card.hasSum}}" hint-placeholder-val="{{ true }}">
+                  <span style="display: flex; flex-direction: column; gap: 2px; background: #F6F6F4; border-radius: 6px; padding: 8px 10px">
+                    <span style="font-size: 10px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">いま変えているもの</span>
+                    <span style="font-size: 12px; line-height: 1.55; color: #34342F">{{card.sum}}</span>
+                  </span>
+                </sc-if>
+
+                <span style="display: flex; flex-direction: column; gap: 4px">
+                  <sc-for list="{{card.sessions}}" as="s" hint-placeholder-count="1">
+                    <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #34342F">
+                      <span style="flex: none; width: 8px; height: 8px; border-radius: 50%; background: {{s.dot}}"></span>
+                      <span style="font-weight: 600">{{s.model}}</span>
+                      <span style="color: #5C5C58">{{s.state}}</span>
+                    </span>
+                  </sc-for>
+                  <sc-if value="{{card.noSession}}" hint-placeholder-val="{{ false }}">
+                    <span style="font-size: 12px; color: #5C5C58">セッションなし</span>
+                  </sc-if>
+                </span>
+
+                <sc-if value="{{card.hasGit}}" hint-placeholder-val="{{ true }}">
+                  <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #45453F; padding-top: 8px; border-top: 1px solid #ECECE8">
+                    <span>↑{{card.ahead}} ↓{{card.behind}}</span>
+                    <span style="color: #15803D">{{card.add}}</span>
+                    <span style="color: #B91C1C">{{card.del}}</span>
+                    <sc-if value="{{card.dirty}}" hint-placeholder-val="{{ false }}">
+                      <span style="color: #9A3412">未コミットあり</span>
+                    </sc-if>
+                  </span>
+                </sc-if>
+
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px">
+                  <sc-if value="{{card.hasPr}}" hint-placeholder-val="{{ false }}">
+                    <span style="padding: 2px 8px; border-radius: 999px; background: {{card.prBg}}; color: {{card.prFg}}; font-weight: 600">{{card.pr}}</span>
+                  </sc-if>
+                  <sc-if value="{{card.cleanable}}" hint-placeholder-val="{{ false }}">
+                    <span style="padding: 2px 8px; border-radius: 999px; background: #EDEDEA; color: #45453F; font-weight: 600">worktree が残っています</span>
+                  </sc-if>
+                  <span style="color: #5C5C58; margin-left: auto">{{card.when}}</span>
+                </span>
+              </button>
+            </sc-for>
+                  </div>
+                </sc-for>
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; background: #FFFFFF; border: 1px solid #DEDED9; border-radius: 10px; padding: 10px 12px">
+                <label style="flex: 1 1 360px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">このグループに作業を追加（プロンプト）
+                  <textarea rows="2" value="{{lane.draft}}" onChange="{{lane.onDraft}}" placeholder="{{lane.ph}}" style="font: inherit; font-size: 13px; font-weight: 400; letter-spacing: 0; line-height: 1.5; color: #1A1A19; border: 1px solid #D6D6D1; border-radius: 8px; padding: 8px 10px; resize: vertical; min-height: 44px"></textarea>
+                </label>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px">
+                  <button onClick="{{lane.addLater}}" style="height: 44px; padding: 0 14px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF; color: #1A1A19; font-size: 13px">バックログに追加</button>
+                  <button onClick="{{lane.addNow}}" style="height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: {{accent}}; color: #FFFFFF; font-size: 13px; font-weight: 600">worktree を作って開始</button>
+                </div>
+              </div>
+            </sc-if>
+          </section>
+        </sc-for>
+      </div>
+    </div>
+
+    <aside style="flex: 1 1 300px; max-width: 420px; background: #FFFFFF; border: 1px solid #DEDED9; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 16px; box-sizing: border-box">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">選択中の worktree</span>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 500; word-break: break-all">{{sel.branch}}</span>
+        <span style="font-size: 14px; line-height: 1.5">{{sel.task}}</span>
+      </div>
+      <sc-if value="{{sel.hasPrompt}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 6px; border: 1px solid #DEDED9; border-radius: 8px; padding: 12px">
+          <span style="font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">プロンプト</span>
+          <span style="font-size: 13px; line-height: 1.6; white-space: pre-wrap">{{sel.prompt}}</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{sel.hasSum}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 6px; background: #F6F6F4; border-radius: 8px; padding: 12px">
+          <span style="font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">変更の要約</span>
+          <span style="font-size: 13px; line-height: 1.6">{{sel.sum}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #45453F; word-break: break-all">{{sel.areas}}</span>
+        </div>
+      </sc-if>
+      <sc-if value="{{sel.hasProg}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em"><span>進捗</span><span style="font-family: 'JetBrains Mono', monospace">{{sel.progLabel}}</span></span>
+          <span style="display: block; height: 8px; border-radius: 999px; background: #E4E4DF; overflow: hidden"><span style="display: block; height: 100%; width: {{sel.pct}}; background: {{sel.barColor}}; border-radius: 999px"></span></span>
+          <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{sel.steps}}" as="st" hint-placeholder-count="4">
+              <li style="display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; color: {{st.color}}">
+                <span style="flex: none; margin-top: 5px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid {{st.ring}}; background: {{st.fill}}"></span>
+                <span>{{st.text}} <span style="font-size: 11px; color: #5C5C58">{{st.tag}}</span></span>
+              </li>
+            </sc-for>
+          </ol>
+        </div>
+      </sc-if>
+      <dl style="margin: 0; display: grid; grid-template-columns: 64px minmax(0, 1fr); row-gap: 10px; column-gap: 12px; font-size: 13px">
+        <dt style="color: #5C5C58">グループ</dt><dd style="margin: 0; display: flex; flex-wrap: wrap; gap: 6px">
+          <sc-for list="{{groupChoices}}" as="g" hint-placeholder-count="4">
+            <button onClick="{{g.pick}}" aria-pressed="{{g.on}}" style="display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: #1A1A19; background: {{g.bg}}; border: 1px solid {{g.border}}; font-weight: {{g.weight}}">
+              <span style="flex: none; width: 8px; height: 8px; border-radius: 2px; background: {{g.color}}"></span>{{g.name}}
+            </button>
+          </sc-for>
+        </dd>
+        <dt style="color: #5C5C58">パス</dt><dd style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; word-break: break-all">{{sel.path}}</dd>
+        <dt style="color: #5C5C58">main 比</dt><dd style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 12px">↑{{sel.ahead}} ↓{{sel.behind}} · <span style="color: #15803D">{{sel.add}}</span> <span style="color: #B91C1C">{{sel.del}}</span> · {{sel.files}}</dd>
+        <dt style="color: #5C5C58">PR</dt><dd style="margin: 0">{{sel.pr}}</dd>
+      </dl>
+
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 11px; font-weight: 600; color: #5C5C58; letter-spacing: 0.04em">セッション</span>
+        <sc-for list="{{sel.sessions}}" as="s" hint-placeholder-count="1">
+          <div style="display: flex; align-items: center; gap: 10px; background: #F6F6F4; border-radius: 8px; padding: 8px 8px 8px 12px">
+            <span style="flex: none; width: 8px; height: 8px; border-radius: 50%; background: {{s.dot}}"></span>
+            <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">
+              <span style="font-size: 13px"><b>{{s.model}}</b> · {{s.state}}</span>
+              <span style="font-size: 12px; color: #45453F; line-height: 1.5">{{s.last}}</span>
+            </span>
+            <button style="flex: none; height: 44px; padding: 0 14px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF; color: #1A1A19; font-size: 13px">開く</button>
+          </div>
+        </sc-for>
+        <sc-if value="{{sel.noSession}}" hint-placeholder-val="{{ false }}">
+          <div style="font-size: 13px; color: #5C5C58; background: #F6F6F4; border-radius: 8px; padding: 12px">セッションはまだありません。</div>
+        </sc-if>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+        <button style="height: 44px; border: 0; border-radius: 8px; background: {{accent}}; color: #FFFFFF; font-weight: 600; font-size: 13px">＋ セッションを追加</button>
+        <button style="height: 44px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF; color: #1A1A19; font-size: 13px">ターミナル</button>
+        <button style="height: 44px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF; color: #1A1A19; font-size: 13px">PR を作成</button>
+        <button style="height: 44px; border: 1px solid #F1C4C4; border-radius: 8px; background: #FFFFFF; color: #B91C1C; font-size: 13px">worktree を削除</button>
+      </div>
+    </aside>
+
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1D4ED8","options":["#1D4ED8","#1A1A19","#7C3AED","#0F766E"]},"$preview":{"width":1360,"height":2100}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { picked: 'feat/hooks-sync', closed: {}, groupOf: {}, drafts: {}, added: [] }; }
+  addTask(gid, now) {
+    const text = (this.state.drafts[gid] || '').trim();
+    if (!text) return;
+    const n = this.state.added.length + 1;
+    const b = 'task/new-' + n;
+    const item = { b, grp: gid, t: text.length > 48 ? text.slice(0, 48) + '…' : text, col: now ? 'work' : 'todo', prompt: text,
+      sum: now ? 'プロンプトを読み、変更する箇所を調べています。' : '', areas: '',
+      ss: now ? [['Opus', 'run', 'プロンプトを受け取り、手順を計画しています。']] : [],
+      git: now ? [0, 0, '+0', '−0', '0 files', false] : null, pr: null, w: now ? 'たった今' : '—', p: now ? '.claude/worktrees/task-new-' + n : '未作成' };
+    this.setState({ added: [...this.state.added, item], drafts: { ...this.state.drafts, [gid]: '' }, picked: b, closed: { ...this.state.closed, [gid]: false } });
+  }
+  renderVals() {
+    const accent = this.props.accent ?? '#1D4ED8';
+    const ST = {
+      run: ['実行中', '#2563EB'],
+      wait: ['入力待ち', '#EA580C'],
+      idle: ['停止中', '#8A8A84']
+    };
+    const PR = {
+      ok: ['#DCFCE7', '#166534'],
+      ng: ['#FEE2E2', '#991B1B'],
+      run: ['#DBEAFE', '#1E40AF'],
+      merged: ['#EDE9FE', '#5B21B6']
+    };
+    const GROUPS = [
+      { id: 'data', name: 'worktree / セッション取得', desc: 'git とセッションの状態を読む層', color: '#2563EB', ph: '例: 各セッションの todo から進捗を読み取る' },
+      { id: 'ui', name: 'ボード UI', desc: '画面・カード・操作', color: '#7C3AED', ph: '例: カードに使っているモデル名を出す' },
+      { id: 'hook', name: 'hook 連携', desc: 'セッションからボードへの状態通知', color: '#0F766E', ph: '例: Stop hook で最後のメッセージを送る' },
+      { id: 'base', name: '基盤・ドキュメント', desc: '雛形・依存・README', color: '#8A8A84', ph: '例: CHANGELOG を自動で更新する' }
+    ];
+    const C0 = [
+      { b: 'feat/kanban-drag', grp: 'ui', t: 'カードのドラッグで列を移動する', col: 'todo', ss: [], git: null, pr: null, w: '—', p: '未作成' },
+      { b: 'chore/update-deps', grp: 'base', t: '依存パッケージを更新', col: 'todo', ss: [], git: null, pr: null, w: '—', p: '未作成' },
+      { b: 'feat/session-list', grp: 'data', done: 2, steps: ['worktree 一覧のパーサーを書く', 'パーサーのテストを書く', 'ボードのデータ取得を置き換える', 'セッション情報と結び付ける', '動作確認'], sum: 'git worktree list の出力を読むパーサーを追加し、ボードのデータ取得をそれに置き換え中', areas: 'src/git/worktree.ts · src/board/data.ts', t: 'git worktree list からセッション一覧を作る', col: 'work',
+        ss: [['Opus', 'run', 'パーサーを実装中です。'], ['Sonnet', 'idle', 'テストの追加が完了しました。']],
+        git: [4, 0, '+214', '−12', '6 files', true], pr: null, w: '2分前', p: '.claude/worktrees/feat-session-list' },
+      { b: 'fix/stale-worktree', grp: 'data', done: 3, steps: ['再現テストを書く', '判定関数を実装', 'ボードに表示', 'テストを通す'], sum: 'ブランチ削除済みの worktree を判定する関数と、そのテストを追加中', areas: 'src/git/stale.ts · test/stale.test.ts', t: '削除済みブランチの worktree を検出', col: 'work',
+        ss: [['Sonnet', 'run', 'テストを実行中です。']],
+        git: [2, 1, '+48', '−9', '2 files', false], pr: null, w: '5分前', p: '.claude/worktrees/fix-stale-worktree' },
+      { b: 'feat/hooks-sync', grp: 'hook', done: 1, steps: ['hook の送信処理を書く', 'settings.json に hook を登録', 'ボード側で受信', '動作確認'], sum: 'SessionStart / Stop hook からボードへ状態を送る仕組みを追加中', areas: 'hooks/session.js · settings.json', t: 'SessionStart hook でボードの状態を同期', col: 'work',
+        ss: [['Opus', 'wait', 'settings.json に hook を追加してよいか確認を待っています。']],
+        git: [3, 0, '+87', '−3', '3 files', true], pr: null, w: '12分前', p: '.claude/worktrees/feat-hooks-sync' },
+      { b: 'feat/board-ui', grp: 'ui', done: 4, steps: ['列とカードを作る', '詳細パネルを作る', 'スタイル調整', 'PR を作成'], sum: '4 列のボード画面とカード、詳細パネルを新規作成', areas: 'src/ui/Board.tsx · src/ui/Card.tsx', t: 'ボード UI の初期実装', col: 'review',
+        ss: [['Opus', 'idle', 'PR を作成しました。レビューをお願いします。']],
+        git: [11, 0, '+532', '−40', '11 files', false], pr: ['#12 · CI 成功', 'ok'], w: '1時間前', p: '.claude/worktrees/feat-board-ui' },
+      { b: 'fix/pane-crash', grp: 'ui', done: 2, steps: ['原因の特定', '購読解除を追加', 'CI を通す'], sum: 'パネル切替時に古い購読が残る問題を、解除処理の追加で修正中', areas: 'src/ui/Pane.tsx', t: 'パネル切替時のクラッシュを修正', col: 'review',
+        ss: [['Sonnet', 'wait', 'CI が失敗しました。ログを確認して修正してよいですか？']],
+        git: [2, 0, '+31', '−18', '2 files', false], pr: ['#14 · CI 失敗', 'ng'], w: '30分前', p: '.claude/worktrees/fix-pane-crash' },
+      { b: 'docs/readme', grp: 'base', sum: 'インストール手順と使い方を README に追記', areas: 'README.md', t: 'README に使い方を追記', col: 'done',
+        ss: [], git: null, pr: ['#9 · マージ済み', 'merged'], w: '昨日', p: '削除済み' },
+      { b: 'chore/init', grp: 'base', sum: 'プラグインの雛形（manifest・ビルド設定）を作成', areas: 'plugin.json · package.json', t: 'プラグインの雛形', col: 'done',
+        ss: [], git: [0, 0, '+180', '−0', '8 files', false], pr: ['#7 · マージ済み', 'merged'], w: '2日前', p: '.claude/worktrees/chore-init', clean: true }
+    ];
+    const C = C0.concat(this.state.added);
+    const gOf = (c) => this.state.groupOf[c.b] || c.grp;
+    const gi = (c) => { const gp = GROUPS.find((x) => x.id === gOf(c)); return { grp: gp.id, groupName: gp.name, groupColor: gp.color }; };
+    const picked = this.state.picked;
+    const cards = C.map((c) => {
+      const on = c.b === picked;
+      const sessions = c.ss.map((s) => ({ model: s[0], state: ST[s[1]][0], dot: ST[s[1]][1], last: s[2], kind: s[1] }));
+      const g = c.git;
+      const st = c.steps || [];
+      const dn = c.done || 0;
+      const waiting = c.ss.some((s) => s[1] === 'wait');
+      const allDone = st.length > 0 && dn >= st.length;
+      const barColor = allDone ? '#16A34A' : waiting ? '#EA580C' : accent;
+      const prog = {
+        hasProg: st.length > 0, pct: st.length ? Math.round(dn / st.length * 100) + '%' : '0%',
+        progLabel: dn + '/' + st.length, barColor,
+        curStep: allDone ? 'すべての手順が完了' : (waiting ? '待機: ' : '') + (st[dn] || ''),
+        steps: st.map((t, i) => {
+          const isDone = i < dn, isCur = i === dn;
+          return { text: t, tag: isCur ? (waiting ? '入力待ち' : '作業中') : '',
+            color: isDone ? '#5C5C58' : '#1A1A19',
+            ring: isDone ? '#16A34A' : isCur ? barColor : '#B5B5AF',
+            fill: isDone ? '#16A34A' : '#FFFFFF' };
+        })
+      };
+      return {
+        ...prog, ...gi(c), prompt: c.prompt || '', hasPrompt: !!c.prompt, branch: c.b, task: c.t, sum: c.sum || '', areas: c.areas || '', hasSum: !!c.sum, col: c.col, sessions, noSession: sessions.length === 0,
+        attn: sessions.some((s) => s.kind === 'wait'), running: sessions.filter((s) => s.kind === 'run').length,
+        hasGit: !!g, ahead: g ? g[0] : 0, behind: g ? g[1] : 0, add: g ? g[2] : '', del: g ? g[3] : '', files: g ? g[4] : '—', dirty: g ? g[5] : false,
+        hasPr: !!c.pr, pr: c.pr ? c.pr[0] : '—', prBg: c.pr ? PR[c.pr[1]][0] : '', prFg: c.pr ? PR[c.pr[1]][1] : '',
+        cleanable: !!c.clean, when: c.w, path: c.p,
+        border: on ? accent : '#DEDED9', ring: on ? '0 0 0 2px ' + accent : 'none',
+        pick: () => this.setState({ picked: c.b })
+      };
+    });
+    const cols = [
+      ['todo', 'バックログ', '#8A8A84', 'worktree 未作成'],
+      ['work', '作業中', '#2563EB', 'セッションが動いている'],
+      ['review', 'レビュー', '#7C3AED', 'PR を出して確認待ち'],
+      ['done', '完了', '#16A34A', 'マージ済み']
+    ];
+    const columns = cols.map(([id, name, dot, hint]) => {
+      const cs = cards.filter((c) => c.col === id);
+      return { name, dot, hint, count: cs.length, cards: cs };
+    });
+    const closed = this.state.closed || {};
+    const lanes = GROUPS.map((gp) => {
+      const gc = cards.filter((c) => c.grp === gp.id);
+      const open = !closed[gp.id];
+      const nDone = gc.filter((c) => c.col === 'done').length;
+      return { ...gp, open, chev: open ? 'rotate(90deg)' : 'rotate(0deg)', count: gc.length,
+        attn: gc.filter((c) => c.attn).length, hasAttn: gc.some((c) => c.attn),
+        doneLabel: nDone + '/' + gc.length, pct: gc.length ? Math.round(nDone / gc.length * 100) + '%' : '0%',
+        draft: this.state.drafts[gp.id] || '',
+        onDraft: (e) => this.setState({ drafts: { ...this.state.drafts, [gp.id]: e.target.value } }),
+        addLater: () => this.addTask(gp.id, false),
+        addNow: () => this.addTask(gp.id, true),
+        toggle: () => this.setState({ closed: { ...closed, [gp.id]: open } }),
+        cells: cols.map(([id]) => { const cs = gc.filter((c) => c.col === id); return { cards: cs, dash: cs.length ? 'transparent' : '#CFCFC9' }; }) };
+    });
+    const stats = {
+      total: cards.filter((c) => c.col !== 'todo').length,
+      running: cards.reduce((n, c) => n + c.running, 0),
+      attn: cards.filter((c) => c.attn).length
+    };
+    const selGrp = (cards.find((c) => c.branch === picked) || cards[0]).grp;
+    const groupChoices = GROUPS.map((gp) => ({ name: gp.name, color: gp.color, on: gp.id === selGrp,
+      bg: gp.id === selGrp ? '#F0F0EC' : '#FFFFFF', border: gp.id === selGrp ? '#1A1A19' : '#D6D6D1', weight: gp.id === selGrp ? 600 : 400,
+      pick: () => this.setState({ groupOf: { ...this.state.groupOf, [picked]: gp.id } }) }));
+    return { accent, columns, lanes, groupChoices, stats, sel: cards.find((c) => c.branch === picked) || cards[0] };
+  }
+}
+</script>
+</body>
+</html>
