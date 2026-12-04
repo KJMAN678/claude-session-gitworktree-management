@@ -1,0 +1,11 @@
+{
+  "name": "worktree-kanban",
+  "owner": { "name": "KJMAN678" },
+  "plugins": [
+    {
+      "name": "worktree-kanban",
+      "source": "./plugins/worktree-kanban",
+      "description": "git worktree と Claude セッションを作業グループ別のカンバンで管理するパネル"
+    }
+  ]
+}
