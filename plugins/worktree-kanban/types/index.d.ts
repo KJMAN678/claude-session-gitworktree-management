@@ -34,11 +34,15 @@ export type BacklogItem = { id: string; group: string; prompt: string; createdAt
 /** Manual labels for one repository, kept in $.store under `labels:<main worktree path>`. */
 export type Labels = {
   groups: Group[]
+  /** The name the user gave the built-in 未分類 lane, if any. */
+  ungroupedName?: string
   /** branch -> group id */
   groupOf: Record<string, string>
   backlog: BacklogItem[]
   /** branch -> the prompt it was started from */
   prompts: Record<string, string>
+  /** Branches seen ahead of base at least once: clean and level with base afterwards means merged. */
+  committed: Record<string, true>
   /** branch -> the desktop session this mod asked the app to start for it */
   runs: Record<string, Run>
 }
@@ -46,6 +50,8 @@ export type Labels = {
 /** A desktop-app session this mod asked to start in a worktree. */
 export type Run = {
   state: 'started' | 'failed'
+  /** The app's id of the session it started (`local_…`), when its answer carried one. */
+  sessionId?: string
   /** What the app answered, or why it failed. */
   last: string
   startedAt: number
@@ -66,6 +72,10 @@ export type UiState = {
   /** worktree branch or backlog id */
   selected?: string
   collapsed: Record<string, boolean>
+  /** group id -> the prompt being typed in that lane */
+  drafts?: Record<string, string>
+  /** branch whose worktree is waiting for the second press of 削除 */
+  confirmRemove?: string
   notice?: string
 }
 

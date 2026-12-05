@@ -1,18 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Board, Labels, Pr, Run, SessionInfo, Todo, Worktree } from '../types'
-import {
-  COLUMNS,
-  UNGROUPED,
-  columnOf,
-  firstLine,
-  parseAheadBehind,
-  parseShortstat,
-  parseWorktrees,
-  progressOf,
-  sessionsIn,
-} from './board'
+import type { Labels, Pr, Run, SessionInfo, Todo, Worktree } from '../types'
+import { UNGROUPED, firstLine, parseAheadBehind, parseShortstat, parseWorktrees } from './board'
+import { renderBoard } from './view'
+import type { Actions } from './view'
 
 type $ = EngineInterface
 
@@ -21,10 +13,10 @@ const TITLE = 'Worktree カンバン'
 const REFRESH_MS = 15_000
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000
 
-const board = atom({ plugin: 'worktree-kanban', key: 'board' } as const, null, { shape: 'board-3' })
-const ui = atom({ plugin: 'worktree-kanban', key: 'ui' } as const, { collapsed: {} }, { shape: 'ui-1' })
+const board = atom({ plugin: 'worktree-kanban', key: 'board' } as const, null, { shape: 'board-4' })
+const ui = atom({ plugin: 'worktree-kanban', key: 'ui' } as const, { collapsed: {}, drafts: {} }, { shape: 'ui-3' })
 
-const EMPTY_LABELS: Labels = { groups: [], groupOf: {}, backlog: [], prompts: {}, runs: {} }
+const EMPTY_LABELS: Labels = { groups: [], groupOf: {}, backlog: [], prompts: {}, runs: {}, committed: {} }
 
 // ---------- git ----------
 
@@ -114,6 +106,12 @@ async function refresh($: $): Promise<void> {
       readPrs($, main),
       readLabels($, main),
     ])
+    // remember branches that got commits, so "level with base again" can be told from "just started"
+    const fresh = worktrees.filter(w => !w.isMain && w.ahead > 0 && !labels.committed[w.branch])
+    if (fresh.length > 0) {
+      labels.committed = { ...labels.committed, ...Object.fromEntries(fresh.map(w => [w.branch, true as const])) }
+      await $.store.set(labelsKey(main), labels)
+    }
     await update($, board, () => ({ main, base, worktrees, sessions, prs, labels, refreshedAt: Date.now() }))
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
@@ -133,8 +131,6 @@ async function editLabels($: $, fn: (l: Labels) => Labels): Promise<void> {
 
 const notice = ($: $, text: string | undefined) => update($, ui, u => ({ ...u, notice: text }))
 const shortId = () => Date.now().toString(36)
-/** Single-quote for a POSIX shell, so a pasted command runs nothing inside the prompt. */
-const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
 
 type PlanInput = { items?: { content: string; status: Todo['status'] }[]; done?: number[]; start?: number; advance?: boolean }
 
@@ -153,7 +149,8 @@ function applyPlan(todos: Todo[], p: PlanInput): Todo[] {
 
 async function startBacklog($: $, id: string): Promise<void> {
   const b = await read($, board)
-  const item = b?.labels.backlog.find(x => x.id === id)
+  // the store, not the board: a just-added item reaches the board only after a refresh
+  const item = b && (await readLabels($, b.main)).backlog.find(x => x.id === id)
   if (!b || !item) return
   const branch = `kanban/${item.id}`
   const path = `${b.main}/.claude/worktrees/kanban-${item.id}`
@@ -170,6 +167,64 @@ async function startBacklog($: $, id: string): Promise<void> {
   }))
   await update($, ui, u => ({ ...u, selected: branch, notice: `worktree を作りました: ${path}` }))
   await startSession($, b.main, branch, path, item.prompt)
+}
+
+const SESSION_ID = /local_[0-9a-f-]{36}/
+
+/**
+ * Removes the card's worktree: first archives the desktop session this mod
+ * started in it (reversible; a live one refuses, and then nothing is removed),
+ * then `git worktree remove` without --force (git refuses when it holds
+ * changes), then the branch if it is merged.
+ */
+async function removeWorktree($: $, branch: string, path: string, force = false): Promise<void> {
+  const b = await read($, board)
+  if (!b) return
+  await update($, ui, u => ({ ...u, confirmRemove: undefined }))
+
+  const run = b.labels.runs[branch]
+  // runs saved before the id was kept still carry it in their first line
+  const sessionId = run?.sessionId ?? run?.last.match(SESSION_ID)?.[0]
+  let archived = false
+  if (sessionId) {
+    try {
+      const a = await $.mcp.call('ccd_session_mgmt', 'archive_session', { session_id: sessionId, reason: `worktree ${branch} を削除するため` })
+      const text = a.content.map(c => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
+      if (a.isError || /not archived/i.test(text)) {
+        await notice($, `セッションをアーカイブできないため、worktree は削除しません: ${firstLine(text, 160)}`)
+        return
+      }
+      archived = true
+    } catch (e) {
+      await notice($, `セッションをアーカイブできないため、worktree は削除しません: ${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+  }
+
+  // force only when the person chose "変更を捨てて削除": it drops uncommitted and untracked files
+  const r = await $.process.run(['git', '-C', b.main, 'worktree', 'remove', ...(force ? ['--force'] : []), path])
+  // archiving can clean the worktree up itself; then there is nothing left to remove
+  const gone = r.exitCode !== 0 && /not a working tree|does not exist|No such file/i.test(r.stderr)
+  if (r.exitCode !== 0 && !gone) {
+    await notice($, `${archived ? 'セッションはアーカイブしました。' : ''}worktree は削除できませんでした: ${firstLine(r.stderr, 200)}`)
+    return
+  }
+  const d = await $.process.run(['git', '-C', b.main, 'branch', '-d', branch])
+  const drop = <T,>(rec: Record<string, T>) => Object.fromEntries(Object.entries(rec).filter(([k]) => k !== branch))
+  await editLabels($, l => ({
+    ...l,
+    groupOf: drop(l.groupOf),
+    prompts: drop(l.prompts),
+    runs: drop(l.runs),
+    committed: drop(l.committed),
+  }))
+  await update($, ui, u => ({
+    ...u,
+    selected: u.selected === branch ? undefined : u.selected,
+    notice:
+      (archived ? 'セッションをアーカイブし、' : '') +
+      (d.exitCode === 0 ? `worktree とブランチ ${branch} を削除しました` : `worktree を削除しました（ブランチ ${branch} は未マージのため残しています）`),
+  }))
 }
 
 async function setRun($: $, main: string, branch: string, fn: (r: Run | undefined) => Run): Promise<void> {
@@ -200,7 +255,7 @@ async function startSession($: $, main: string, branch: string, path: string, pr
     const text = r.content.map(c => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
     run = r.isError
       ? { state: 'failed', last: firstLine(text, 140) || '起動を断られました', startedAt: Date.now() }
-      : { state: 'started', last: firstLine(text, 140), startedAt: Date.now() }
+      : { state: 'started', last: firstLine(text, 140), sessionId: text.match(SESSION_ID)?.[0], startedAt: Date.now() }
   } catch (e) {
     run = { state: 'failed', last: `起動できませんでした: ${e instanceof Error ? e.message : String(e)}`, startedAt: Date.now() }
   }
@@ -289,7 +344,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Input, Select, Progress, Code } = $.ui.resolve(e)
+    const { Text } = $.ui.resolve(e)
     lastRender = Date.now()
     const b = await read($, board)
     const u = await read($, ui)
@@ -297,190 +352,47 @@ export const register: Register = on => {
     if (Date.now() - lastTry > REFRESH_MS) void refresh($)
     if (!b) return <Text dimColor>{u.notice ?? '読み込み中…'}</Text>
 
-    const select = (id: string) => update($, ui, x => ({ ...x, selected: x.selected === id ? undefined : id }))
-    const toggle = (g: string) => update($, ui, x => ({ ...x, collapsed: { ...x.collapsed, [g]: !x.collapsed[g] } }))
-    const groupOptions = [
-      { value: UNGROUPED, label: '未分類' },
-      ...b.labels.groups.map(g => ({ value: g.id, label: g.name })),
-    ]
-
-    const cards = b.worktrees
-      .filter(w => !w.isMain)
-      .map(w => {
-        const ss = sessionsIn(b, w)
-        const run = b.labels.runs[w.branch]
-        const col = columnOf(w, ss, b.prs[w.branch], run?.state === 'started')
-        return { w, ss, run, pr: b.prs[w.branch], col, group: b.labels.groupOf[w.branch] ?? UNGROUPED }
-      })
-    const running = cards.flatMap(c => c.ss).filter(s => s.state === 'running').length
-    const waiting = cards.filter(c => c.ss.some(s => s.state === 'waiting')).length
-    const lanes = [...b.labels.groups, { id: UNGROUPED, name: '未分類' }]
-
-    const worktreeCard = (c: (typeof cards)[number]) => {
-      const p = progressOf(c.ss)
-      const isOpen = u.selected === c.w.branch
-      const attn = c.ss.some(s => s.state === 'waiting')
-      const runLabel = c.run && { started: 'セッション開始済み', failed: 'セッション開始に失敗' }[c.run.state]
-      const state = c.ss.some(s => s.state === 'running') ? '実行中' : attn ? '入力待ち' : (runLabel ?? 'セッションなし')
-      const prompt = b.labels.prompts[c.w.branch]
-      return (
-        <Box key={`card-${c.w.branch}`} flexDirection="column" paddingLeft={2}>
-          <Button key={`sel-${c.w.branch}`} plain onPress={() => select(c.w.branch)}>
-            {c.w.branch} <Text dimColor>[{state}] ↑{c.w.ahead} ↓{c.w.behind} +{c.w.added} −{c.w.deleted}{c.w.dirty ? ` 未コミット${c.w.dirty}` : ''}{c.pr ? ` PR#${c.pr.number}` : ''}</Text>
-          </Button>
-          {p.total > 0 && (
-            <Progress label={`${c.w.branch} の進捗`} value={p.done} max={p.total} valueText={`${p.done}/${p.total}`} />
-          )}
-          {(p.current || c.ss[0]?.last) && <Text dimColor>{p.current ? `▶ ${p.current}` : c.ss[0]?.last}</Text>}
-          {isOpen && (
-            <Box flexDirection="column" paddingLeft={2}>
-              <Text dimColor>{c.w.path}</Text>
-              {prompt && <Text>プロンプト: {prompt}</Text>}
-              {c.run && (
-                <Text dimColor={c.run.state !== 'failed'}>
-                  {runLabel}{c.run.last ? ` — ${c.run.last}` : ''}
-                </Text>
-              )}
-              {c.ss.map(s => (
-                <Text>
-                  {s.model} · {s.state === 'running' ? '実行中' : '入力待ち'} — {s.last}
-                </Text>
-              ))}
-              {c.ss.flatMap(s => s.todos).map(t => (
-                <Text dimColor={t.status === 'completed'}>
-                  {t.status === 'completed' ? '[x]' : t.status === 'in_progress' ? '[>]' : '[ ]'} {t.text}
-                </Text>
-              ))}
-              <Select
-                key={`grp-${c.w.branch}`}
-                label="グループ"
-                options={groupOptions}
-                value={c.group}
-                onSelect={v => editLabels($, l => ({ ...l, groupOf: { ...l.groupOf, [c.w.branch]: v } }))}
-              />
-              {c.ss.length === 0 && c.run?.state !== 'started' && (
-                <Button
-                  key={`session-${c.w.branch}`}
-                  variant="primary"
-                  onPress={() => startSession($, b.main, c.w.branch, c.w.path, prompt ?? `\`${c.w.branch}\` の作業を続けてください。`)}
-                >
-                  {c.run ? 'もう一度セッションを開始' : 'セッションを開始'}
-                </Button>
-              )}
-              {c.ss.length === 0 && c.run?.state !== 'started' && (
-                <Code source={`cd ${shq(c.w.path)} && claude${prompt ? ` ${shq(prompt)}` : ''}`} language="sh" />
-              )}
-            </Box>
-          )}
-        </Box>
-      )
+    const act: Actions = {
+      select: id => void update($, ui, x => ({ ...x, selected: x.selected === id ? undefined : id })),
+      toggle: g => void update($, ui, x => ({ ...x, collapsed: { ...x.collapsed, [g]: !x.collapsed[g] } })),
+      refresh: () => void refresh($),
+      dismiss: () => void notice($, undefined),
+      setGroup: (branch, g) => void editLabels($, l => ({ ...l, groupOf: { ...l.groupOf, [branch]: g } })),
+      addGroup: name => {
+        if (name.trim()) void editLabels($, l => ({ ...l, groups: [...l.groups, { id: shortId(), name: name.trim() }] }))
+      },
+      renameGroup: (g, name) => {
+        const n = name.trim()
+        if (!n) return
+        void editLabels($, l =>
+          g === UNGROUPED
+            ? { ...l, ungroupedName: n }
+            : { ...l, groups: l.groups.map(x => (x.id === g ? { ...x, name: n } : x)) },
+        )
+      },
+      dropGroup: g =>
+        void editLabels($, l => ({
+          ...l,
+          groups: l.groups.filter(x => x.id !== g),
+          groupOf: Object.fromEntries(Object.entries(l.groupOf).filter(([, v]) => v !== g)),
+          backlog: l.backlog.map(x => (x.group === g ? { ...x, group: UNGROUPED } : x)),
+        })),
+      setDraft: (g, text) => void update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: text } })),
+      addBacklog: (g, start, text) =>
+        void (async () => {
+          const prompt = (text ?? (await read($, ui)).drafts?.[g] ?? '').trim()
+          if (!prompt) return
+          const id = shortId()
+          await editLabels($, l => ({ ...l, backlog: [...l.backlog, { id, group: g, prompt, createdAt: Date.now() }] }))
+          await update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: '' } }))
+          if (start) await startBacklog($, id)
+        })(),
+      startBacklog: id => void startBacklog($, id),
+      dropBacklog: id => void editLabels($, l => ({ ...l, backlog: l.backlog.filter(x => x.id !== id) })),
+      askRemove: branch => void update($, ui, x => ({ ...x, confirmRemove: branch })),
+      removeWorktree: (branch, path, force) => void removeWorktree($, branch, path, force),
+      startSession: (branch, path, prompt) => void startSession($, b.main, branch, path, prompt),
     }
-
-    return (
-      <Box flexDirection="column">
-        <Box flexDirection="row" justifyContent="space-between">
-          <Text bold>
-            worktree {cards.length} · 実行中 {running} · 要対応 {waiting}
-          </Text>
-          <Button key="refresh" plain onPress={() => refresh($)}>
-            更新
-          </Button>
-        </Box>
-        {u.notice && (
-          <Box flexDirection="row">
-            <Text>{u.notice} </Text>
-            <Button key="dismiss-notice" plain onPress={() => notice($, undefined)}>
-              閉じる
-            </Button>
-          </Box>
-        )}
-        {lanes.map(g => {
-          const inLane = cards.filter(c => c.group === g.id)
-          const backlog = b.labels.backlog.filter(x => (x.group || UNGROUPED) === g.id)
-          const isClosed = !!u.collapsed[g.id]
-          const doneCount = inLane.filter(c => c.col === 'done').length
-          return (
-            <Box key={`lane-${g.id}`} flexDirection="column" marginTop={1}>
-              <Button key={`lane-toggle-${g.id}`} plain onPress={() => toggle(g.id)}>
-                {isClosed ? '▸' : '▾'} {g.name} <Text dimColor>worktree {inLane.length} · 完了 {doneCount}/{inLane.length} · バックログ {backlog.length}</Text>
-              </Button>
-              {!isClosed && (
-                <Box flexDirection="column" paddingLeft={1}>
-                  {COLUMNS.map(col => {
-                    if (col.id === 'todo') {
-                      if (backlog.length === 0) return null
-                      return (
-                        <Box key={`${g.id}-todo`} flexDirection="column">
-                          <Text dimColor>{col.name}</Text>
-                          {backlog.map(item => (
-                            <Box key={`bl-${item.id}`} flexDirection="column" paddingLeft={2}>
-                              <Button key={`sel-${item.id}`} plain onPress={() => select(item.id)}>
-                                {firstLine(item.prompt, 60)}
-                              </Button>
-                              {u.selected === item.id && (
-                                <Box flexDirection="row" paddingLeft={2}>
-                                  <Button key={`start-${item.id}`} variant="primary" onPress={() => startBacklog($, item.id)}>
-                                    worktree を作成
-                                  </Button>
-                                  <Button
-                                    key={`drop-${item.id}`}
-                                    onPress={() => editLabels($, l => ({ ...l, backlog: l.backlog.filter(x => x.id !== item.id) }))}
-                                  >
-                                    削除
-                                  </Button>
-                                </Box>
-                              )}
-                            </Box>
-                          ))}
-                        </Box>
-                      )
-                    }
-                    const inCol = inLane.filter(c => c.col === col.id)
-                    if (inCol.length === 0) return null
-                    return (
-                      <Box key={`${g.id}-${col.id}`} flexDirection="column">
-                        <Text dimColor>{col.name}</Text>
-                        {inCol.map(worktreeCard)}
-                      </Box>
-                    )
-                  })}
-                  <Box flexDirection="row" gap={1}>
-                    <Box width={16} flexShrink={0}>
-                      <Text dimColor>{'このグループに\n作業を追加\n（プロンプト）'}</Text>
-                    </Box>
-                    <Box flexGrow={1}>
-                      <Input
-                        key={`prompt-${g.id}`}
-                        placeholder="例: カードに使っているモデル名を出す"
-                        rows={6}
-                        submitLabel="バックログに追加"
-                        onSubmit={text => {
-                          if (!text.trim()) return
-                          void editLabels($, l => ({
-                            ...l,
-                            backlog: [...l.backlog, { id: shortId(), group: g.id, prompt: text.trim(), createdAt: Date.now() }],
-                          }))
-                        }}
-                      />
-                    </Box>
-                  </Box>
-                </Box>
-              )}
-            </Box>
-          )
-        })}
-        <Box marginTop={1}>
-          <Input
-            key="new-group"
-            placeholder="グループを追加（名前）"
-            submitLabel="追加"
-            onSubmit={name => {
-              if (!name.trim()) return
-              void editLabels($, l => ({ ...l, groups: [...l.groups, { id: shortId(), name: name.trim() }] }))
-            }}
-          />
-        </Box>
-      </Box>
-    )
+    return renderBoard($.ui.resolve(e), b, u, (e.props as { bodyColumns?: number }).bodyColumns ?? 80, act)
   })
 }

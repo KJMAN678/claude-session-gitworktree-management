@@ -1,11 +1,13 @@
 import type { Board, Pr, SessionInfo, Worktree } from '../types'
 
-export type Column = 'todo' | 'work' | 'review' | 'done'
+export type Column = 'todo' | 'start' | 'work' | 'finish' | 'commit' | 'merged'
 export const COLUMNS: { id: Column; name: string }[] = [
   { id: 'todo', name: 'バックログ' },
+  { id: 'start', name: '作業開始' },
   { id: 'work', name: '作業中' },
-  { id: 'review', name: 'レビュー' },
-  { id: 'done', name: '完了' },
+  { id: 'finish', name: '作業完了' },
+  { id: 'commit', name: 'コミット済' },
+  { id: 'merged', name: 'マージ済' },
 ]
 export const UNGROUPED = '__none'
 
@@ -42,12 +44,22 @@ export function worktreeOf(cwd: string, worktrees: readonly Worktree[]): Worktre
     .sort((a, b) => b.path.length - a.path.length)[0]
 }
 
-export function columnOf(w: Worktree, sessions: readonly SessionInfo[], pr: Pr | undefined, isRunning = false): Column {
-  if (pr?.state === 'OPEN') return 'review'
-  if (pr?.state === 'MERGED') return 'done'
-  if (isRunning || sessions.length > 0 || w.ahead > 0 || w.dirty > 0) return 'work'
-  // ponytail: no commits, no changes, no session reads as done (merged or never started); a PR state or session overrides it
-  return 'done'
+/**
+ * 作業開始 → 作業中 (a turn runs) → 作業完了 (turn ended, changes not committed)
+ * → コミット済 (committed, not in base) → マージ済 (in base).
+ *
+ * `committed`: the board has seen this branch ahead of base at some point, so
+ * "ahead 0, clean" afterwards means merged, not just started.
+ */
+export function columnOf(w: Worktree, sessions: readonly SessionInfo[], pr: Pr | undefined, committed = false): Column {
+  const running = sessions.some(s => s.state === 'running')
+  if (pr?.state === 'MERGED') return 'merged'
+  if (!running && w.ahead === 0 && w.dirty === 0 && committed) return 'merged'
+  if (running) return 'work'
+  if (w.dirty > 0) return 'finish'
+  if (w.ahead > 0) return 'commit'
+  // ponytail: a session that ended a turn without touching files also reads as 作業完了; no session info (mod not loaded there) reads as 作業開始
+  return sessions.length > 0 ? 'finish' : 'start'
 }
 
 export function sessionsIn(board: Board, w: Worktree): SessionInfo[] {

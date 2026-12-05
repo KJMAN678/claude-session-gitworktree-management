@@ -28,13 +28,19 @@ test('a session belongs to the deepest worktree holding its cwd', async () => {
   expect(worktreeOf('/elsewhere', list)).toBeUndefined()
 })
 
-test('column: PR state first, then work, else done', async () => {
-  const s = { id: 's', cwd: '/w', model: 'Opus', state: 'running' as const, last: '', todos: [], updatedAt: 0 }
-  expect(columnOf(wt('/w', { ahead: 2 }), [], { number: 1, state: 'OPEN' })).toBe('review')
-  expect(columnOf(wt('/w'), [], { number: 1, state: 'MERGED' })).toBe('done')
-  expect(columnOf(wt('/w'), [s], undefined)).toBe('work')
-  expect(columnOf(wt('/w', { dirty: 1 }), [], undefined)).toBe('work')
-  expect(columnOf(wt('/w'), [], undefined)).toBe('done')
+test('column: start → work → finish → commit → merged', async () => {
+  const run = { id: 's', cwd: '/w', model: 'Opus', state: 'running' as const, last: '', todos: [], updatedAt: 0 }
+  const wait = { ...run, state: 'waiting' as const }
+  expect(columnOf(wt('/w'), [], undefined)).toBe('start')
+  expect(columnOf(wt('/w', { dirty: 1 }), [run], undefined)).toBe('work')
+  expect(columnOf(wt('/w', { dirty: 1 }), [wait], undefined)).toBe('finish')
+  expect(columnOf(wt('/w', { dirty: 1 }), [], undefined)).toBe('finish')
+  expect(columnOf(wt('/w'), [wait], undefined)).toBe('finish')
+  expect(columnOf(wt('/w', { ahead: 1 }), [wait], undefined)).toBe('commit')
+  expect(columnOf(wt('/w', { ahead: 1 }), [], { number: 1, state: 'OPEN' })).toBe('commit')
+  expect(columnOf(wt('/w'), [], { number: 1, state: 'MERGED' })).toBe('merged')
+  expect(columnOf(wt('/w'), [], undefined, true)).toBe('merged')
+  expect(columnOf(wt('/w'), [run], undefined, true)).toBe('work')
 })
 
 test('progress counts completed todos', async () => {
