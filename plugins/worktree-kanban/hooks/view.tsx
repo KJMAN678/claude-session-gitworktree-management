@@ -471,20 +471,22 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
         {isOpen && (
           <Box flexDirection="column" gap={1} padding={1} backgroundColor={C.card} borderStyle="round" borderColor={C.line}>
             {label('このグループに作業を追加（プロンプト）')}
+            {/* the Input's own submit button (beside the field, also Enter) starts the work */}
             <Input
               key={`prompt-${g.id}`}
               value={draft}
               placeholder="例: カードに使っているモデル名を出す"
               rows={4}
-              submitLabel="バックログに追加"
+              submitLabel="開始"
               onInput={text => act.setDraft(g.id, text)}
-              onSubmit={text => act.addBacklog(g.id, false, text)}
+              onSubmit={text => act.addBacklog(g.id, true, text)}
             />
-            <Box flexDirection="row" flexWrap="wrap" justifyContent="flex-end" gap={1}>
-              <Button key={`now-${g.id}`} variant="primary" onPress={() => act.addBacklog(g.id, true)}>
-                worktree を作って開始
+            <Box flexDirection="row">
+              <Button key={`later-${g.id}`} onPress={() => act.addBacklog(g.id, false)}>
+                あとでやる
               </Button>
             </Box>
+            <Text size="caption" color={C.muted}>※ 開始: worktree を作成してセッションを開始（Enter も同じ）／あとでやる: バックログに積むだけ</Text>
           </Box>
         )}
       </Box>
