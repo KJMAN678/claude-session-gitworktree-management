@@ -428,9 +428,10 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
             <Box flexGrow={1} flexShrink={1}>
               <Input
                 key={`group-name-${g.id}`}
-                value={g.name}
+                value={u.drafts?.[`name:${g.id}`] ?? g.name}
                 placeholder="グループ名"
                 submitLabel="名前を変更"
+                onInput={text => act.setDraft(`name:${g.id}`, text)}
                 onSubmit={name => act.renameGroup(g.id, name)}
               />
             </Box>

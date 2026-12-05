@@ -186,9 +186,16 @@ async function removeWorktree($: $, branch: string, path: string, force = false)
   // runs saved before the id was kept still carry it in their first line
   const sessionId = run?.sessionId ?? run?.last.match(SESSION_ID)?.[0]
   let archived = false
-  if (sessionId) {
+  // a first try may have archived it and then failed at git (changes in the worktree): archiving twice errors
+  const alreadyArchived = sessionId
+    ? await $.mcp.call('ccd_session_mgmt', 'get_session', { session_id: sessionId }).then(
+        g => g.content.some(c => 'text' in c && typeof c.text === 'string' && /"isArchived":\s*true/.test(c.text)),
+        () => false,
+      )
+    : false
+  if (sessionId && !alreadyArchived) {
     try {
-      const a = await $.mcp.call('ccd_session_mgmt', 'archive_session', { session_id: sessionId, reason: `worktree ${branch} を削除するため` })
+      const a =await $.mcp.call('ccd_session_mgmt', 'archive_session', { session_id: sessionId, reason: `worktree ${branch} を削除するため` })
       const text = a.content.map(c => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
       if (a.isError || /not archived/i.test(text)) {
         await notice($, `セッションをアーカイブできないため、worktree は削除しません: ${firstLine(text, 160)}`)
@@ -362,6 +369,8 @@ export const register: Register = on => {
         if (name.trim()) void editLabels($, l => ({ ...l, groups: [...l.groups, { id: shortId(), name: name.trim() }] }))
       },
       renameGroup: (g, name) => {
+        // the typed name has been submitted: show the saved one again
+        void update($, ui, x => ({ ...x, drafts: Object.fromEntries(Object.entries(x.drafts ?? {}).filter(([k]) => k !== `name:${g}`)) }))
         const n = name.trim()
         if (!n) return
         void editLabels($, l =>
