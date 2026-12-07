@@ -1,6 +1,6 @@
 {
   "name": "worktree-kanban",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "git worktree と Claude セッションを作業グループ別のカンバンで管理するパネル",
   "types": "./types/index.d.ts"
 }

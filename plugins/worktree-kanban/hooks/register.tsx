@@ -224,6 +224,27 @@ async function startBacklog($: $, id: string): Promise<void> {
 }
 
 const SESSION_ID = /local_[0-9a-f-]{36}/
+/** The desktop session a run started; runs saved before the id was kept still carry it in their first line. */
+const sessionIdOf = (run: Run | undefined) => run?.sessionId ?? run?.last.match(SESSION_ID)?.[0]
+
+/** Switches the app's main pane to the session the card's worktree was started with. */
+async function openSession($: $, branch: string): Promise<void> {
+  const b = await read($, board)
+  const id = sessionIdOf(b?.labels.runs[branch])
+  if (!id) {
+    await notice($, 'このカードから開始したセッションが見つかりません')
+    return
+  }
+  try {
+    const r = await $.mcp.call('ccd_window', 'open_session_in', { session_id: id, target: 'focus' })
+    if (r.isError) {
+      const text = r.content.map(c => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
+      await notice($, `セッションを開けませんでした: ${firstLine(text, 200)}`)
+    }
+  } catch (e) {
+    await notice($, `セッションを開けませんでした: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
 
 /**
  * Removes the card's worktree: first archives the desktop session this mod
@@ -236,9 +257,7 @@ async function removeWorktree($: $, branch: string, path: string, force = false)
   if (!b) return
   await update($, ui, u => ({ ...u, confirmRemove: undefined }))
 
-  const run = b.labels.runs[branch]
-  // runs saved before the id was kept still carry it in their first line
-  const sessionId = run?.sessionId ?? run?.last.match(SESSION_ID)?.[0]
+  const sessionId = sessionIdOf(b.labels.runs[branch])
   let archived = false
   // a first try may have archived it and then failed at git (changes in the worktree): archiving twice errors
   const alreadyArchived = sessionId
@@ -415,6 +434,7 @@ export const register: Register = on => {
 
     const act: Actions = {
       select: id => void update($, ui, x => ({ ...x, selected: x.selected === id ? undefined : id })),
+      openSession: branch => void openSession($, branch),
       toggle: g => void update($, ui, x => ({ ...x, collapsed: { ...x.collapsed, [g]: !x.collapsed[g] } })),
       refresh: () => void refresh($),
       dismiss: () => void notice($, undefined),

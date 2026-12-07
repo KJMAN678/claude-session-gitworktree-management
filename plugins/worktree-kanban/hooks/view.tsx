@@ -49,6 +49,8 @@ const PR_PILL: Record<Pr['state'], [string, string, string]> = {
 
 export type Actions = {
   select: (id: string) => void
+  /** shows the desktop session this card started in the app's main pane */
+  openSession: (branch: string) => void
   toggle: (group: string) => void
   refresh: () => void
   dismiss: () => void
@@ -186,7 +188,14 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
     const last = lastOf(c)
     return cardFrame(`card-${c.w.branch}`, selected, [
       <Box flexDirection="row" justifyContent="space-between" gap={1}>
-        <Button key={`sel-${c.w.branch}`} plain onPress={() => act.select(c.w.branch)}>
+        <Button
+          key={`sel-${c.w.branch}`}
+          plain
+          onPress={() => {
+            act.select(c.w.branch)
+            if (c.run?.state === 'started') act.openSession(c.w.branch)
+          }}
+        >
           <Text size="caption" color={C.muted}>worktree </Text>
           <Text mono size="footnote" weight="medium" color={C.ink}>{c.w.branch}</Text>
         </Button>
