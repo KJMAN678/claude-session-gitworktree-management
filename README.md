@@ -5,6 +5,18 @@ git worktree と Claude Code のセッションを、作業グループ別のカ
 
 <img src="images/sample-screen-01.png" width="720" alt="worktree-kanban の画面">
 
+## 利用条件
+
+- Claude デスクトップアプリの Code タブで使う（ターミナルの Claude Code ではセッションを開始できない）
+- 対象のリポジトリに**コミットが 1 つ以上ある**こと。`git init` 直後（コミットなし）だと `main` が実体を持たず、「開始」で内部の `git worktree add -b kanban/<id> <path> main` が `fatal: invalid reference: main` で失敗し、セッションが作られない（ボードに「worktree を作れませんでした: …」と通知が出る）。最初のコミットは空で構わない:
+
+  ```bash
+  git init
+  git commit --allow-empty -m "initial commit"
+  ```
+
+- 添付ファイル機能（「ファイルを添付」）は **macOS のみ**。ファイル選択に `osascript` を使うため、Windows / Linux では使えない（他の機能は OS を問わない）
+
 ## インストール
 
 GitHub に置いた場合（`<owner>/<repo>` はこのリポジトリ）:
