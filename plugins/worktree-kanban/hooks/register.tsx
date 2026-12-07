@@ -2,7 +2,16 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Labels, Pr, Run, SessionInfo, Todo, Worktree } from '../types'
-import { UNGROUPED, firstLine, parseAheadBehind, parseAttachments, parseShortstat, parseWorktrees, withAttachments } from './board'
+import {
+  UNGROUPED,
+  attachmentTargets,
+  firstLine,
+  parseAheadBehind,
+  parsePicked,
+  parseShortstat,
+  parseWorktrees,
+  withAttachments,
+} from './board'
 import { renderBoard } from './view'
 import type { Actions } from './view'
 
@@ -14,7 +23,7 @@ const REFRESH_MS = 15_000
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000
 
 const board = atom({ plugin: 'worktree-kanban', key: 'board' } as const, null, { shape: 'board-4' })
-const ui = atom({ plugin: 'worktree-kanban', key: 'ui' } as const, { collapsed: {}, drafts: {} }, { shape: 'ui-3' })
+const ui = atom({ plugin: 'worktree-kanban', key: 'ui' } as const, { collapsed: {}, drafts: {} }, { shape: 'ui-4' })
 
 const EMPTY_LABELS: Labels = { groups: [], groupOf: {}, backlog: [], prompts: {}, runs: {}, committed: {} }
 
@@ -147,6 +156,49 @@ function applyPlan(todos: Todo[], p: PlanInput): Todo[] {
   return t
 }
 
+/**
+ * Copies the picked files into the new worktree (`.claude/attachments/`, which
+ * ignores itself) so moving or deleting the originals later does not matter.
+ * Returns the copies; a file that cannot be copied is left out and reported.
+ */
+async function copyAttachments($: $, worktree: string, files: readonly string[]): Promise<string[]> {
+  if (files.length === 0) return []
+  const dir = `${worktree}/.claude/attachments`
+  await $.process.run(['mkdir', '-p', dir])
+  await $.fs.write(`${dir}/.gitignore`, '*\n').catch(() => undefined)
+  const targets = attachmentTargets(dir, files)
+  const done: string[] = []
+  const failed: string[] = []
+  for (const [i, src] of files.entries()) {
+    const r = await $.process.run(['cp', src, targets[i]!])
+    if (r.exitCode === 0) done.push(targets[i]!)
+    else failed.push(src)
+  }
+  if (failed.length > 0) await notice($, `コピーできなかった添付ファイルがあります: ${failed.join(', ')}`)
+  return done
+}
+
+/** Opens the macOS file dialog; resolves to the chosen absolute paths, or [] when cancelled or it cannot open. */
+async function pickFiles($: $): Promise<string[]> {
+  const script = [
+    'set fs to choose file with prompt "添付するファイルを選んでください" of type {"public.image", "com.adobe.pdf", "public.text"} with multiple selections allowed',
+    'set out to ""',
+    'repeat with f in fs',
+    'set out to out & POSIX path of f & linefeed',
+    'end repeat',
+    'return out',
+  ].flatMap(line => ['-e', line])
+  const r = await $.process.run(['osascript', ...script], { timeoutMs: 600_000 }).catch(e => ({
+    exitCode: 1,
+    stdout: '',
+    stderr: e instanceof Error ? e.message : String(e),
+  }))
+  if (r.exitCode === 0) return parsePicked(r.stdout)
+  // -128 is the person pressing キャンセル: not a failure
+  if (!/-128|User canceled/.test(r.stderr)) await notice($, `ファイル選択を開けませんでした: ${firstLine(r.stderr, 200)}`)
+  return []
+}
+
 async function startBacklog($: $, id: string): Promise<void> {
   const b = await read($, board)
   // the store, not the board: a just-added item reaches the board only after a refresh
@@ -159,7 +211,8 @@ async function startBacklog($: $, id: string): Promise<void> {
     await notice($, `worktree を作れませんでした: ${r.stderr.trim()}`)
     return
   }
-  const prompt = withAttachments(item.prompt, item.files)
+  const copied = await copyAttachments($, path, item.files ?? [])
+  const prompt = withAttachments(item.prompt, copied)
   await editLabels($, l => ({
     ...l,
     backlog: l.backlog.filter(x => x.id !== id),
@@ -390,26 +443,27 @@ export const register: Register = on => {
       setDraft: (g, text) => void update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: text } })),
       addBacklog: (g, start, text) =>
         void (async () => {
-          const drafts = (await read($, ui)).drafts ?? {}
-          const prompt = (text ?? drafts[g] ?? '').trim()
+          const u0 = await read($, ui)
+          const prompt = (text ?? u0.drafts?.[g] ?? '').trim()
           if (!prompt) return
-          // ponytail: the session reads the files where they are; a file moved before it starts is lost (copy them if that bites)
-          const files = parseAttachments(drafts[`files:${g}`] ?? '')
-          const missing = (
-            await Promise.all(files.map(async f => (f.startsWith('/') && (await $.fs.exists(f).catch(() => false)) ? '' : f)))
-          ).filter(Boolean)
-          if (missing.length > 0) {
-            await notice($, `添付ファイルが見つかりません（絶対パスで指定してください）: ${missing.join(', ')}`)
-            return
-          }
+          // ponytail: files are copied when the worktree starts, so a file removed before then makes that copy fail (reported)
+          const files = u0.picked?.[g] ?? []
           const id = shortId()
           await editLabels($, l => ({
             ...l,
             backlog: [...l.backlog, { id, group: g, prompt, ...(files.length > 0 && { files }), createdAt: Date.now() }],
           }))
-          await update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: '', [`files:${g}`]: '' } }))
+          await update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: '' }, picked: { ...x.picked, [g]: [] } }))
           if (start) await startBacklog($, id)
         })(),
+      pickFiles: g =>
+        void pickFiles($).then(files =>
+          files.length === 0
+            ? undefined
+            : update($, ui, x => ({ ...x, picked: { ...x.picked, [g]: [...new Set([...(x.picked?.[g] ?? []), ...files])] } })),
+        ),
+      unpickFile: (g, file) =>
+        void update($, ui, x => ({ ...x, picked: { ...x.picked, [g]: (x.picked?.[g] ?? []).filter(f => f !== file) } })),
       startBacklog: id => void startBacklog($, id),
       dropBacklog: id => void editLabels($, l => ({ ...l, backlog: l.backlog.filter(x => x.id !== id) })),
       askRemove: branch => void update($, ui, x => ({ ...x, confirmRemove: branch })),

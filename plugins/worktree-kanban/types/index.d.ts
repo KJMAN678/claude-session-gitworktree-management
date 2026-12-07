@@ -33,7 +33,7 @@ export type BacklogItem = {
   id: string
   group: string
   prompt: string
-  /** Absolute paths of files (images and the like) the session reads first. */
+  /** Absolute paths picked with the file dialog; copied into the worktree when it starts, and the session reads the copies first. */
   files?: string[]
   createdAt: number
 }
@@ -79,8 +79,10 @@ export type UiState = {
   /** worktree branch or backlog id */
   selected?: string
   collapsed: Record<string, boolean>
-  /** group id -> the prompt being typed in that lane; `files:<group id>` its attachment paths */
+  /** group id -> the prompt being typed in that lane */
   drafts?: Record<string, string>
+  /** group id -> absolute paths picked with the file dialog, not yet added */
+  picked?: Record<string, string[]>
   /** branch whose worktree is waiting for the second press of 削除 */
   confirmRemove?: string
   notice?: string

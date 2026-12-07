@@ -1,7 +1,7 @@
 import type { ElementTable, RenderChildren } from 'claude-code'
 
 import type { BacklogItem, Board, Pr, Run, SessionInfo, UiState, Worktree } from '../types'
-import { COLUMNS, UNGROUPED, columnOf, firstLine, parseAttachments, progressOf, sessionsIn } from './board'
+import { COLUMNS, UNGROUPED, columnOf, firstLine, progressOf, sessionsIn } from './board'
 import type { Column } from './board'
 
 // The mock's palette (mock/kanban/Main.dc.html). Every Text sets its color, so
@@ -60,6 +60,9 @@ export type Actions = {
   setDraft: (group: string, text: string) => void
   /** text: what was submitted; without it the lane's draft is used */
   addBacklog: (group: string, start: boolean, text?: string) => void
+  /** opens the file dialog; the chosen files join the lane's list */
+  pickFiles: (group: string) => void
+  unpickFile: (group: string, file: string) => void
   startBacklog: (id: string) => void
   dropBacklog: (id: string) => void
   startSession: (branch: string, path: string, prompt: string) => void
@@ -422,8 +425,7 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
     const doneCount = inLane.filter(c => c.col === 'merged').length
     const attn = inLane.filter(isAttn).length
     const draft = u.drafts?.[g.id] ?? ''
-    const filesDraft = u.drafts?.[`files:${g.id}`] ?? ''
-    const fileCount = parseAttachments(filesDraft).length
+    const picked = u.picked?.[g.id] ?? []
     const byCol = (col: Column) =>
       col === 'todo' ? backlog.map(backlogCard) : inLane.filter(c => c.col === col).map(worktreeCard)
 
@@ -491,22 +493,23 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
               onInput={text => act.setDraft(g.id, text)}
               onSubmit={text => act.addBacklog(g.id, true, text)}
             />
-            {label(`添付ファイル（画像など。絶対パスを 1 行に 1 つ、改行は Shift+Enter）${fileCount > 0 ? ` · ${fileCount} 件` : ''}`)}
-            <Input
-              key={`files-${g.id}`}
-              value={filesDraft}
-              placeholder="例: /Users/me/Desktop/screenshot.png（Finder で Option+Command+C でパスをコピー）"
-              rows={2}
-              submitLabel="開始"
-              onInput={text => act.setDraft(`files:${g.id}`, text)}
-              onSubmit={() => act.addBacklog(g.id, true)}
-            />
-            <Box flexDirection="row">
+            {picked.map(f => (
+              <Box key={`picked-${g.id}-${f}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
+                <Text size="footnote" color={C.ink}>{f.split('/').pop()}</Text>
+                <Button key={`unpick-${g.id}-${f}`} plain onPress={() => act.unpickFile(g.id, f)}>
+                  外す
+                </Button>
+              </Box>
+            ))}
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              <Button key={`attach-${g.id}`} onPress={() => act.pickFiles(g.id)}>
+                ファイルを添付
+              </Button>
               <Button key={`later-${g.id}`} onPress={() => act.addBacklog(g.id, false)}>
                 あとでやる
               </Button>
             </Box>
-            <Text size="caption" color={C.muted}>※ 開始: worktree を作成してセッションを開始（Enter も同じ）／あとでやる: バックログに積むだけ。添付ファイルはセッションが最初に読みます</Text>
+            <Text size="caption" color={C.muted}>※ 開始: worktree を作成してセッションを開始（Enter も同じ）／あとでやる: バックログに積むだけ。添付ファイルは worktree にコピーされ、セッションが最初に読みます</Text>
           </Box>
         )}
       </Box>

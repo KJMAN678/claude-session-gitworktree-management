@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Worktree } from '../types'
-import { columnOf, parseAheadBehind, parseAttachments, withAttachments, parseShortstat, parseWorktrees, progressOf, worktreeOf } from '../hooks/board'
+import { attachmentTargets, columnOf, parseAheadBehind, parsePicked, withAttachments, parseShortstat, parseWorktrees, progressOf, worktreeOf } from '../hooks/board'
 
 const wt = (path: string, over: Partial<Worktree> = {}): Worktree => ({
   path, branch: path, isMain: false, ahead: 0, behind: 0, added: 0, deleted: 0, files: 0, dirty: 0, ...over,
@@ -54,10 +54,13 @@ test('progress counts completed todos', async () => {
   expect(progressOf([])).toEqual({ done: 0, total: 0, current: undefined })
 })
 
-test('reads attachment paths and adds them to the prompt', async () => {
-  const typed = ' /a/shot.png \n\n"/b/my file.pdf"\nfile:///c/%E7%94%BB%E5%83%8F.png\n/d/with\\ space.png\n/a/shot.png\n'
-  expect(parseAttachments(typed)).toEqual(['/a/shot.png', '/b/my file.pdf', '/c/画像.png', '/d/with space.png'])
-  expect(parseAttachments('')).toEqual([])
+test('reads the file dialog output, names the copies and adds them to the prompt', async () => {
+  expect(parsePicked('/a/shot.png\n/b/my file.pdf\n/a/shot.png\n\n')).toEqual(['/a/shot.png', '/b/my file.pdf'])
+  expect(parsePicked('')).toEqual([])
+  expect(attachmentTargets('/w/.claude/attachments', ['/a/x.png', '/b/x.png'])).toEqual([
+    '/w/.claude/attachments/1-x.png',
+    '/w/.claude/attachments/2-x.png',
+  ])
   expect(withAttachments('直す', [])).toBe('直す')
   expect(withAttachments('直す', ['/a.png'])).toBe('直す\n\n添付ファイル（最初に Read ツールで読み、コンテキストにしてください）:\n- /a.png')
 })

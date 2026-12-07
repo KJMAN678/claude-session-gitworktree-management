@@ -80,17 +80,14 @@ export function firstLine(text: string, max = 100): string {
   return line.length > max ? line.slice(0, max) + '…' : line
 }
 
-/**
- * The attachment field → absolute paths, one a line: Finder's "パス名をコピー",
- * a `file://` URL, a terminal drag (`\ ` for a space) or a quoted path.
- */
-export function parseAttachments(text: string): string[] {
-  const paths = text
-    .split('\n')
-    .map(l => l.trim().replace(/^(['"])(.*)\1$/, '$2'))
-    .filter(l => l !== '')
-    .map(l => (l.startsWith('file://') ? decodeURIComponent(l.slice(7)) : l.replace(/\\(.)/g, '$1')))
-  return [...new Set(paths)]
+/** `osascript` output of the file dialog: one POSIX path per line. */
+export function parsePicked(out: string): string[] {
+  return [...new Set(out.split('\n').map(l => l.trim()).filter(l => l.startsWith('/')))]
+}
+
+/** Where each picked file is copied inside the worktree: `<dir>/<n>-<name>`, so equal names do not collide. */
+export function attachmentTargets(dir: string, files: readonly string[]): string[] {
+  return files.map((f, i) => `${dir}/${i + 1}-${f.split('/').pop()}`)
 }
 
 /** The prompt a session starts from: the typed text, then the files it should read first. */
