@@ -1,7 +1,7 @@
 import type { ElementTable, RenderChildren } from 'claude-code'
 
 import type { BacklogItem, Board, Pr, Run, SessionInfo, UiState, Worktree } from '../types'
-import { COLUMNS, UNGROUPED, columnOf, firstLine, progressOf, sessionsIn } from './board'
+import { COLUMNS, UNGROUPED, columnOf, firstLine, parseAttachments, progressOf, sessionsIn } from './board'
 import type { Column } from './board'
 
 // The mock's palette (mock/kanban/Main.dc.html). Every Text sets its color, so
@@ -224,7 +224,7 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
         <Text weight="medium" color={C.ink}>{firstLine(item.prompt, 80)}</Text>
       </Button>,
       <Box flexDirection="row" justifyContent="space-between">
-        <Text size="footnote" color={C.muted}>セッションなし</Text>
+        <Text size="footnote" color={C.muted}>{item.files?.length ? `添付 ${item.files.length} 件 · セッションなし` : 'セッションなし'}</Text>
         <Text size="caption" color={C.muted}>{ago(item.createdAt)}</Text>
       </Box>,
       selected && !withAside ? backlogDetail(item) : null,
@@ -355,6 +355,14 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
         {label('プロンプト')}
         <Text size="footnote" color={C.ink}>{item.prompt}</Text>
       </Box>
+      {item.files?.length ? (
+        <Box flexDirection="column" borderStyle="round" borderColor={C.line} paddingX={1}>
+          {label('添付ファイル')}
+          {item.files.map(f => (
+            <Text size="caption" mono color={C.ink}>{f}</Text>
+          ))}
+        </Box>
+      ) : null}
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         <Button key={`start-${item.id}`} variant="primary" onPress={() => act.startBacklog(item.id)}>
           worktree を作って開始
@@ -414,6 +422,8 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
     const doneCount = inLane.filter(c => c.col === 'merged').length
     const attn = inLane.filter(isAttn).length
     const draft = u.drafts?.[g.id] ?? ''
+    const filesDraft = u.drafts?.[`files:${g.id}`] ?? ''
+    const fileCount = parseAttachments(filesDraft).length
     const byCol = (col: Column) =>
       col === 'todo' ? backlog.map(backlogCard) : inLane.filter(c => c.col === col).map(worktreeCard)
 
@@ -481,12 +491,22 @@ export function renderBoard(E: ElementTable, b: Board, u: UiState, bodyColumns: 
               onInput={text => act.setDraft(g.id, text)}
               onSubmit={text => act.addBacklog(g.id, true, text)}
             />
+            {label(`添付ファイル（画像など。絶対パスを 1 行に 1 つ、改行は Shift+Enter）${fileCount > 0 ? ` · ${fileCount} 件` : ''}`)}
+            <Input
+              key={`files-${g.id}`}
+              value={filesDraft}
+              placeholder="例: /Users/me/Desktop/screenshot.png（Finder で Option+Command+C でパスをコピー）"
+              rows={2}
+              submitLabel="開始"
+              onInput={text => act.setDraft(`files:${g.id}`, text)}
+              onSubmit={() => act.addBacklog(g.id, true)}
+            />
             <Box flexDirection="row">
               <Button key={`later-${g.id}`} onPress={() => act.addBacklog(g.id, false)}>
                 あとでやる
               </Button>
             </Box>
-            <Text size="caption" color={C.muted}>※ 開始: worktree を作成してセッションを開始（Enter も同じ）／あとでやる: バックログに積むだけ</Text>
+            <Text size="caption" color={C.muted}>※ 開始: worktree を作成してセッションを開始（Enter も同じ）／あとでやる: バックログに積むだけ。添付ファイルはセッションが最初に読みます</Text>
           </Box>
         )}
       </Box>

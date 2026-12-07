@@ -79,3 +79,22 @@ export function firstLine(text: string, max = 100): string {
   const line = text.split('\n').map(l => l.trim()).find(l => l !== '') ?? ''
   return line.length > max ? line.slice(0, max) + '…' : line
 }
+
+/**
+ * The attachment field → absolute paths, one a line: Finder's "パス名をコピー",
+ * a `file://` URL, a terminal drag (`\ ` for a space) or a quoted path.
+ */
+export function parseAttachments(text: string): string[] {
+  const paths = text
+    .split('\n')
+    .map(l => l.trim().replace(/^(['"])(.*)\1$/, '$2'))
+    .filter(l => l !== '')
+    .map(l => (l.startsWith('file://') ? decodeURIComponent(l.slice(7)) : l.replace(/\\(.)/g, '$1')))
+  return [...new Set(paths)]
+}
+
+/** The prompt a session starts from: the typed text, then the files it should read first. */
+export function withAttachments(prompt: string, files: readonly string[] = []): string {
+  if (files.length === 0) return prompt
+  return `${prompt}\n\n添付ファイル（最初に Read ツールで読み、コンテキストにしてください）:\n${files.map(f => `- ${f}`).join('\n')}`
+}

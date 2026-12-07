@@ -29,7 +29,14 @@ export type Worktree = {
 export type Pr = { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED' }
 
 export type Group = { id: string; name: string }
-export type BacklogItem = { id: string; group: string; prompt: string; createdAt: number }
+export type BacklogItem = {
+  id: string
+  group: string
+  prompt: string
+  /** Absolute paths of files (images and the like) the session reads first. */
+  files?: string[]
+  createdAt: number
+}
 
 /** Manual labels for one repository, kept in $.store under `labels:<main worktree path>`. */
 export type Labels = {
@@ -39,7 +46,7 @@ export type Labels = {
   /** branch -> group id */
   groupOf: Record<string, string>
   backlog: BacklogItem[]
-  /** branch -> the prompt it was started from */
+  /** branch -> the prompt it was started from, its attachment list included */
   prompts: Record<string, string>
   /** Branches seen ahead of base at least once: clean and level with base afterwards means merged. */
   committed: Record<string, true>
@@ -72,7 +79,7 @@ export type UiState = {
   /** worktree branch or backlog id */
   selected?: string
   collapsed: Record<string, boolean>
-  /** group id -> the prompt being typed in that lane */
+  /** group id -> the prompt being typed in that lane; `files:<group id>` its attachment paths */
   drafts?: Record<string, string>
   /** branch whose worktree is waiting for the second press of 削除 */
   confirmRemove?: string

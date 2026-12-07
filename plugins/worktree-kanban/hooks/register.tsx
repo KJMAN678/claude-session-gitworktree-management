@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Labels, Pr, Run, SessionInfo, Todo, Worktree } from '../types'
-import { UNGROUPED, firstLine, parseAheadBehind, parseShortstat, parseWorktrees } from './board'
+import { UNGROUPED, firstLine, parseAheadBehind, parseAttachments, parseShortstat, parseWorktrees, withAttachments } from './board'
 import { renderBoard } from './view'
 import type { Actions } from './view'
 
@@ -159,14 +159,15 @@ async function startBacklog($: $, id: string): Promise<void> {
     await notice($, `worktree を作れませんでした: ${r.stderr.trim()}`)
     return
   }
+  const prompt = withAttachments(item.prompt, item.files)
   await editLabels($, l => ({
     ...l,
     backlog: l.backlog.filter(x => x.id !== id),
     groupOf: { ...l.groupOf, [branch]: item.group },
-    prompts: { ...l.prompts, [branch]: item.prompt },
+    prompts: { ...l.prompts, [branch]: prompt },
   }))
   await update($, ui, u => ({ ...u, selected: branch, notice: `worktree を作りました: ${path}` }))
-  await startSession($, b.main, branch, path, item.prompt)
+  await startSession($, b.main, branch, path, prompt)
 }
 
 const SESSION_ID = /local_[0-9a-f-]{36}/
@@ -389,11 +390,24 @@ export const register: Register = on => {
       setDraft: (g, text) => void update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: text } })),
       addBacklog: (g, start, text) =>
         void (async () => {
-          const prompt = (text ?? (await read($, ui)).drafts?.[g] ?? '').trim()
+          const drafts = (await read($, ui)).drafts ?? {}
+          const prompt = (text ?? drafts[g] ?? '').trim()
           if (!prompt) return
+          // ponytail: the session reads the files where they are; a file moved before it starts is lost (copy them if that bites)
+          const files = parseAttachments(drafts[`files:${g}`] ?? '')
+          const missing = (
+            await Promise.all(files.map(async f => (f.startsWith('/') && (await $.fs.exists(f).catch(() => false)) ? '' : f)))
+          ).filter(Boolean)
+          if (missing.length > 0) {
+            await notice($, `添付ファイルが見つかりません（絶対パスで指定してください）: ${missing.join(', ')}`)
+            return
+          }
           const id = shortId()
-          await editLabels($, l => ({ ...l, backlog: [...l.backlog, { id, group: g, prompt, createdAt: Date.now() }] }))
-          await update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: '' } }))
+          await editLabels($, l => ({
+            ...l,
+            backlog: [...l.backlog, { id, group: g, prompt, ...(files.length > 0 && { files }), createdAt: Date.now() }],
+          }))
+          await update($, ui, x => ({ ...x, drafts: { ...x.drafts, [g]: '', [`files:${g}`]: '' } }))
           if (start) await startBacklog($, id)
         })(),
       startBacklog: id => void startBacklog($, id),
